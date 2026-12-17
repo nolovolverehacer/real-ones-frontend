@@ -46,7 +46,9 @@ const ICONOS = {
   reiniciar: <><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4v4.5h4.5" /></>,
   ojo: <><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /></>,
   chispa: <><path d="M12 3l1.8 5.7L19.5 10.5 13.8 12.3 12 18l-1.8-5.7L4.5 10.5l5.7-1.8z" /></>,
-  check: <><path d="M5 12.5l4.5 4.5L19 7.5" /></>
+  check: <><path d="M5 12.5l4.5 4.5L19 7.5" /></>,
+  sonido: <><path d="M4 9.5v5h3.5L12.5 19V5L7.5 9.5z" /><path d="M16 9a4.2 4.2 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" /></>,
+  silencio: <><path d="M4 9.5v5h3.5L12.5 19V5L7.5 9.5z" /><path d="M16.5 9.5l5 5M21.5 9.5l-5 5" /></>
 };
 
 export function Icono({ nombre, size = 20, ...rest }) {

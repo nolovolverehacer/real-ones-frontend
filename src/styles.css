@@ -265,6 +265,11 @@ svg { flex-shrink: 0; }
 .plana-wrap { perspective: none; }
 .plana-carta { aspect-ratio: 5 / 8; position: relative; width: 100%; }
 
+/* ---------- sonido ---------- */
+.btn-sonido { position: fixed; top: 14px; right: 14px; z-index: 40; width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line); color: var(--text); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: background 0.2s, transform 0.15s; }
+.btn-sonido:hover { background: rgba(255, 255, 255, 0.16); }
+.btn-sonido:active { transform: scale(0.92); }
+
 /* ---------- avisos ---------- */
 .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 50; max-width: calc(100vw - 36px); padding: 13px 20px; border-radius: 16px; background: rgba(20, 6, 40, 0.96); border: 1px solid rgba(255, 79, 163, 0.6); color: #fff; font-weight: 700; font-size: 0.9rem; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); animation: entrada 0.3s both; }
 

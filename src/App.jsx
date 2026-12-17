@@ -6,6 +6,7 @@ import { QRCodeCanvas } from 'qrcode.react';
 import { SignoIcon, Avatar, Icono, Logo } from './icons.jsx';
 import { Carta, CartaPlana, datosCarta } from './Carta.jsx';
 import { COLOR_SIGNO } from './cartas.js';
+import { sonidos } from './sonidos.js';
 
 // En producción apunta a Render. Para probar en local: VITE_SERVER_URL=http://localhost:3002
 const SERVER_URL = import.meta.env.VITE_SERVER_URL || 'https://real-ones-backend.onrender.com';
@@ -102,6 +103,7 @@ function App() {
   const [confeti, setConfeti] = useState(false);
   const [compartiendo, setCompartiendo] = useState(false);
   const exportRef = useRef(null);
+  const [silencio, setSilencio] = useState(sonidos.estaSilenciado());
 
   const nombreRef = useRef(nombre);
   useEffect(() => { nombreRef.current = nombre; }, [nombre]);
@@ -109,8 +111,18 @@ function App() {
   useEffect(() => { signoRef.current = signoElegido; }, [signoElegido]);
 
   const avisar = useCallback((texto) => {
+    sonidos.error();
     setAviso(texto);
     setTimeout(() => setAviso(''), 3200);
+  }, []);
+
+  // Sonido de toque en cualquier botón (el navegador exige un toque previo para habilitar el audio)
+  useEffect(() => {
+    const alTocar = (e) => {
+      if (e.target.closest && e.target.closest('button:not(:disabled), [role="button"]')) sonidos.tap();
+    };
+    document.addEventListener('pointerdown', alTocar);
+    return () => document.removeEventListener('pointerdown', alTocar);
   }, []);
 
   // ---------- Estado de la conexión (Render duerme el servidor si nadie juega) ----------
@@ -195,6 +207,7 @@ function App() {
     });
 
     socket.on('nueva_ronda', (data) => {
+      sonidos.ronda();
       setRondaActual(data);
       setResultadoRonda(null);
       setOpcionFCElegida(null);
@@ -205,6 +218,7 @@ function App() {
     });
 
     socket.on('resultado_ronda', (data) => {
+      sonidos.revelar();
       setResultadoRonda(data);
       if (data.jugadores) setJugadores(data.jugadores);
       setPantalla('INTERMEDIO');
@@ -262,6 +276,7 @@ function App() {
 
   const votarFC = (idVotado) => {
     if (opcionFCElegida) return;
+    sonidos.voto();
     setOpcionFCElegida(idVotado);
     socket.emit('votar_fc', { codigoSala: miSala, idVotado });
   };
@@ -276,11 +291,13 @@ function App() {
   };
 
   const confirmarRanking = () => {
+    sonidos.voto();
     socket.emit('votar_ranking', { codigoSala: miSala, orden: ordenRanking });
   };
 
   const votarQueHaria = (letra) => {
     if (letraQueHariaElegida) return;
+    sonidos.voto();
     setLetraQueHariaElegida(letra);
     socket.emit('votar_que_haria', { codigoSala: miSala, letra });
   };
@@ -288,7 +305,8 @@ function App() {
   const darVueltaCarta = () => {
     if (cartaVolteada) return;
     setCartaVolteada(true);
-    setTimeout(() => setConfeti(true), 650);
+    sonidos.girar();
+    setTimeout(() => { setConfeti(true); sonidos.fanfarria(); }, 650);
   };
 
   // Genera la imagen vertical (formato historia) y la comparte o la descarga.
@@ -687,6 +705,10 @@ function App() {
             <div className="ex-pie"><b>REAL ONES</b><span>{window.location.host}</span></div>
           </div>
         )}
+
+        <button className="btn-sonido" aria-label={silencio ? 'Activar sonido' : 'Silenciar'} onClick={() => setSilencio(sonidos.alternar())}>
+          <Icono nombre={silencio ? 'silencio' : 'sonido'} size={20} />
+        </button>
 
         {aviso && <div className="toast" role="status">{aviso}</div>}
       </div>
