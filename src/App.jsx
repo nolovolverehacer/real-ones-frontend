@@ -1,40 +1,73 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import Confetti from 'react-confetti';
 import html2canvas from 'html2canvas';
-import './App.css';
 import { QRCodeCanvas } from 'qrcode.react';
+import { SignoIcon, Avatar, Icono, Logo } from './icons.jsx';
+import { Carta, CartaPlana, datosCarta } from './Carta.jsx';
+import { COLOR_SIGNO } from './cartas.js';
 
-const socket = io('https://real-ones-backend.onrender.com');
+// En producción apunta a Render. Para probar en local: VITE_SERVER_URL=http://localhost:3002
+const SERVER_URL = import.meta.env.VITE_SERVER_URL || 'https://real-ones-backend.onrender.com';
+const socket = io(SERVER_URL);
 
 // Debe coincidir exactamente con los ids de perfiles_finales.json
 const SIGNOS = [
-  { id: 'ARIES', emoji: '♈', nombre: 'Aries' },
-  { id: 'TAURO', emoji: '♉', nombre: 'Tauro' },
-  { id: 'GEMINIS', emoji: '♊', nombre: 'Géminis' },
-  { id: 'CANCER', emoji: '♋', nombre: 'Cáncer' },
-  { id: 'LEO', emoji: '♌', nombre: 'Leo' },
-  { id: 'VIRGO', emoji: '♍', nombre: 'Virgo' },
-  { id: 'LIBRA', emoji: '♎', nombre: 'Libra' },
-  { id: 'ESCORPIO', emoji: '♏', nombre: 'Escorpio' },
-  { id: 'SAGITARIO', emoji: '♐', nombre: 'Sagitario' },
-  { id: 'CAPRICORNIO', emoji: '♑', nombre: 'Capricornio' },
-  { id: 'ACUARIO', emoji: '♒', nombre: 'Acuario' },
-  { id: 'PISCIS', emoji: '♓', nombre: 'Piscis' }
+  { id: 'ARIES', nombre: 'Aries' },
+  { id: 'TAURO', nombre: 'Tauro' },
+  { id: 'GEMINIS', nombre: 'Géminis' },
+  { id: 'CANCER', nombre: 'Cáncer' },
+  { id: 'LEO', nombre: 'Leo' },
+  { id: 'VIRGO', nombre: 'Virgo' },
+  { id: 'LIBRA', nombre: 'Libra' },
+  { id: 'ESCORPIO', nombre: 'Escorpio' },
+  { id: 'SAGITARIO', nombre: 'Sagitario' },
+  { id: 'CAPRICORNIO', nombre: 'Capricornio' },
+  { id: 'ACUARIO', nombre: 'Acuario' },
+  { id: 'PISCIS', nombre: 'Piscis' }
 ];
+
+const TIPOS = {
+  FC: { label: 'Fuego Cruzado', icono: 'fuego' },
+  RANKING: { label: 'Ranking', icono: 'podio' },
+  QUE_HARIA: { label: 'Qué haría', icono: 'balanza' }
+};
 
 function generarToken() {
   return `${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
 }
 
-function emojiDeSigno(id) {
-  const s = SIGNOS.find(s => s.id === id);
-  return s ? s.emoji : '❓';
+function Fondo() {
+  return (
+    <div className="fondo" aria-hidden="true">
+      <div className="orbe o1" /><div className="orbe o2" /><div className="orbe o3" />
+      <div className="grano" />
+    </div>
+  );
+}
+
+function Marca() {
+  return (
+    <div className="marca">
+      <div className="marca-fila">
+        <Logo size={42} />
+        <span className="marca-nombre">REAL ONES</span>
+      </div>
+      <div className="marca-sub">Amigos Reales</div>
+    </div>
+  );
+}
+
+function Esperando({ children }) {
+  return <span className="espera-voto">{children}<span className="puntitos" /></span>;
 }
 
 function App() {
   const [pantalla, setPantalla] = useState('INICIO');
   const [cargando, setCargando] = useState(false);
+  const [conectado, setConectado] = useState(socket.connected);
+  const [tardando, setTardando] = useState(false);
+  const [aviso, setAviso] = useState('');
   const [nombre, setNombre] = useState('');
   const [signoElegido, setSignoElegido] = useState('ARIES');
   const [codigoSala, setCodigoSala] = useState(() => {
@@ -56,21 +89,51 @@ function App() {
   const [miId, setMiId] = useState('');
   const [composicion, setComposicion] = useState('mixto');
 
-  const [rondaActual, setRondaActual] = useState(null); // lo que manda 'nueva_ronda'
-  const [resultadoRonda, setResultadoRonda] = useState(null); // lo que manda 'resultado_ronda'
+  const [rondaActual, setRondaActual] = useState(null);
+  const [resultadoRonda, setResultadoRonda] = useState(null);
   const [avanzando, setAvanzando] = useState(false);
 
-  // Estado específico de cada mecánica
   const [opcionFCElegida, setOpcionFCElegida] = useState(null);
-  const [ordenRanking, setOrdenRanking] = useState([]); // array de ids, en el orden tocado
+  const [ordenRanking, setOrdenRanking] = useState([]);
   const [letraQueHariaElegida, setLetraQueHariaElegida] = useState(null);
 
   const [resultadosFinales, setResultadosFinales] = useState(null);
+  const [cartaVolteada, setCartaVolteada] = useState(false);
+  const [confeti, setConfeti] = useState(false);
+  const [compartiendo, setCompartiendo] = useState(false);
+  const exportRef = useRef(null);
 
   const nombreRef = useRef(nombre);
   useEffect(() => { nombreRef.current = nombre; }, [nombre]);
   const signoRef = useRef(signoElegido);
   useEffect(() => { signoRef.current = signoElegido; }, [signoElegido]);
+
+  const avisar = useCallback((texto) => {
+    setAviso(texto);
+    setTimeout(() => setAviso(''), 3200);
+  }, []);
+
+  // ---------- Estado de la conexión (Render duerme el servidor si nadie juega) ----------
+  useEffect(() => {
+    const alConectar = () => setConectado(true);
+    const alCaer = () => setConectado(false);
+    socket.on('connect', alConectar);
+    socket.on('disconnect', alCaer);
+    socket.on('connect_error', alCaer);
+    // Si el socket ya conectó antes de que se registraran los listeners, lo tomamos acá.
+    setConectado(socket.connected);
+    return () => {
+      socket.off('connect', alConectar);
+      socket.off('disconnect', alCaer);
+      socket.off('connect_error', alCaer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (conectado) { setTardando(false); return; }
+    const t = setTimeout(() => setTardando(true), 4000);
+    return () => clearTimeout(t);
+  }, [conectado]);
 
   // ---------- Reconexión automática (mismo patrón que Sin Careta) ----------
   useEffect(() => {
@@ -119,7 +182,7 @@ function App() {
     });
 
     socket.on('error_conexion', (data) => {
-      alert(data.mensaje);
+      avisar(data.mensaje);
       setCargando(false);
       if (data.mensaje === 'Sala no encontrada') {
         localStorage.removeItem('realOnes_sesion');
@@ -149,6 +212,8 @@ function App() {
 
     socket.on('juego_terminado', (data) => {
       setResultadosFinales(data.resultados);
+      setCartaVolteada(false);
+      setConfeti(false);
       setPantalla('RESULTADOS');
     });
 
@@ -161,19 +226,19 @@ function App() {
       socket.off('resultado_ronda');
       socket.off('juego_terminado');
     };
-  }, [miId]);
+  }, [miId, avisar]);
 
   // ---------- Acciones ----------
 
   const crearSala = () => {
-    if (!nombre.trim()) return alert('¡Ponete un nombre!');
+    if (!nombre.trim()) return avisar('¡Ponete un nombre!');
     setCargando(true);
     socket.emit('crear_sala', { nombreUsuario: nombre, signo: signoElegido, token: miToken });
   };
 
   const unirseSala = () => {
-    if (!nombre.trim()) return alert('¡Ponete un nombre!');
-    if (!codigoSala.trim()) return alert('Ingresá el código de la sala');
+    if (!nombre.trim()) return avisar('¡Ponete un nombre!');
+    if (!codigoSala.trim()) return avisar('Ingresá el código de la sala');
     const codigo = codigoSala.trim().toUpperCase();
     setCargando(true);
     socket.emit('unirse_sala', { codigoSala: codigo, nombreUsuario: nombre, signo: signoElegido, token: miToken });
@@ -220,14 +285,44 @@ function App() {
     socket.emit('votar_que_haria', { codigoSala: miSala, letra });
   };
 
-  const descargarTarjeta = () => {
-    const elemento = document.getElementById('tarjeta-real-ones');
-    html2canvas(elemento, { backgroundColor: '#0F041C', scale: 2 }).then((canvas) => {
-      const link = document.createElement('a');
-      link.download = `RealOnes_${nombre}.png`;
-      link.href = canvas.toDataURL('image/png');
-      link.click();
-    });
+  const darVueltaCarta = () => {
+    if (cartaVolteada) return;
+    setCartaVolteada(true);
+    setTimeout(() => setConfeti(true), 650);
+  };
+
+  // Genera la imagen vertical (formato historia) y la comparte o la descarga.
+  const compartirCarta = async () => {
+    if (compartiendo || !exportRef.current) return;
+    setCompartiendo(true);
+    try {
+      if (document.fonts?.ready) await document.fonts.ready;
+      const canvas = await html2canvas(exportRef.current, {
+        scale: 3,
+        backgroundColor: '#0a0214',
+        useCORS: true,
+        onclone: (doc) => {
+          const el = doc.querySelector('.export-story');
+          if (el) { el.style.left = '0'; el.style.top = '0'; }
+        }
+      });
+      const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+      const archivo = new File([blob], `RealOnes_${nombre || 'carta'}.png`, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [archivo] })) {
+        await navigator.share({ files: [archivo], title: 'Real Ones', text: '¿Qué carta te toca a vos? 👀' });
+      } else {
+        const link = document.createElement('a');
+        link.download = archivo.name;
+        link.href = URL.createObjectURL(blob);
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+        avisar('Carta guardada. ¡Subila a tus historias!');
+      }
+    } catch (e) {
+      if (e?.name !== 'AbortError') avisar('No pude generar la imagen. Probá de nuevo.');
+    } finally {
+      setCompartiendo(false);
+    }
   };
 
   // ---------- Derivados ----------
@@ -240,262 +335,362 @@ function App() {
   const rankingGeneral = resultadosFinales
     ? [...resultadosFinales].sort((a, b) => b.puntosDescaroTotal - a.puntosDescaroTotal)
     : [];
-
-  // ---------- Estilos ----------
-
-  const estilos = {
-    contenedor: { background: 'radial-gradient(circle at 50% 0%, #2A0845 0%, #0F041C 100%)', color: '#FFFFFF', minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', fontFamily: 'system-ui, -apple-system, sans-serif', padding: '20px', boxSizing: 'border-box' },
-    tarjetaGlass: { background: 'rgba(255, 255, 255, 0.03)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '24px', padding: '30px', boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.4)', width: '100%', maxWidth: '420px', display: 'flex', flexDirection: 'column', alignItems: 'center' },
-    titulo: { fontSize: '3rem', fontWeight: '900', background: 'linear-gradient(90deg, #FFD700 0%, #FF007A 50%, #7A00FF 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', margin: '0', textAlign: 'center', letterSpacing: '2px', lineHeight: '1.1' },
-    subtitulo: { color: '#FFD700', marginTop: '4px', marginBottom: '24px', fontWeight: '700', fontSize: '0.95rem', letterSpacing: '2px', textTransform: 'uppercase', textAlign: 'center' },
-    input: { padding: '16px', fontSize: '1.1rem', background: 'rgba(0, 0, 0, 0.2)', color: '#FFF', border: '1px solid rgba(255, 255, 255, 0.15)', borderRadius: '16px', marginBottom: '15px', width: '100%', textAlign: 'center', outline: 'none', boxSizing: 'border-box' },
-    botonPrincipal: { padding: '16px 30px', fontSize: '1.15rem', fontWeight: '800', background: 'linear-gradient(45deg, #FFD700, #FF007A)', color: '#000', border: 'none', borderRadius: '30px', boxShadow: '0 4px 15px rgba(255, 0, 122, 0.4)', cursor: 'pointer', width: '100%', marginBottom: '12px' },
-    botonSecundario: { padding: '16px 30px', fontSize: '1.15rem', fontWeight: '800', background: 'linear-gradient(45deg, #7A00FF, #00B8FF)', color: '#FFF', border: 'none', borderRadius: '30px', cursor: 'pointer', width: '100%', marginBottom: '12px' },
-    botonOpcion: (seleccionada, bloqueado) => ({ padding: '16px', fontSize: '1.05rem', fontWeight: '600', background: seleccionada ? 'rgba(255, 215, 0, 0.15)' : 'rgba(255, 255, 255, 0.05)', color: seleccionada ? '#FFD700' : '#FFF', border: seleccionada ? '2px solid #FFD700' : '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '16px', cursor: bloqueado ? 'not-allowed' : 'pointer', width: '100%', marginBottom: '10px', textAlign: 'left', opacity: (bloqueado && !seleccionada) ? 0.4 : 1 }),
-    badgeSigno: (activo) => ({ fontSize: '1.8rem', padding: '10px', borderRadius: '12px', background: activo ? '#FFD700' : 'rgba(255,255,255,0.05)', border: activo ? '2px solid #FFF' : '1px solid transparent', cursor: 'pointer' }),
-    ronda: { background: 'rgba(255, 255, 255, 0.1)', color: '#FFD700', padding: '6px 14px', fontWeight: '700', borderRadius: '20px', fontSize: '0.85rem', letterSpacing: '1px' },
-    tarjetaReveal: { background: 'rgba(255, 215, 0, 0.08)', border: '2px solid rgba(255, 215, 0, 0.4)', borderRadius: '24px', padding: '35px 25px', textAlign: 'center', width: '100%', maxWidth: '420px', boxShadow: '0 0 40px rgba(255, 215, 0, 0.2)' }
-  };
+  const maxPuntos = Math.max(1, ...rankingGeneral.map(r => r.puntosDescaroTotal));
+  const datosMiCarta = miResultadoFinal ? datosCarta(miResultadoFinal, miSala) : null;
+  const mostrarMarca = ['INICIO', 'LOBBY', 'REGLAS'].includes(pantalla);
+  const conectando = cargando && !conectado;
 
   return (
-    <div style={estilos.contenedor}>
-      {pantalla === 'RESULTADOS' && (
-        <Confetti width={window.innerWidth} height={window.innerHeight} colors={['#FFD700', '#FF007A', '#7A00FF', '#00B8FF']} recycle={false} numberOfPieces={500} />
-      )}
+    <>
+      <Fondo />
+      <div className={`app${pantalla === 'RONDA' ? ' arriba' : ''}`}>
+        {pantalla === 'RESULTADOS' && confeti && (
+          <Confetti
+            width={window.innerWidth}
+            height={window.innerHeight}
+            colors={['#FFD700', '#FF4FA3', '#8B2BFF', '#38D6FF']}
+            recycle={false}
+            numberOfPieces={420}
+            style={{ position: 'fixed', zIndex: 30, pointerEvents: 'none' }}
+          />
+        )}
 
-      {pantalla !== 'RONDA' && pantalla !== 'INTERMEDIO' && pantalla !== 'RESULTADOS' && (
-        <>
-          <h1 style={estilos.titulo}>REAL ONES</h1>
-          <p style={estilos.subtitulo}>Amigos Reales</p>
-        </>
-      )}
+        <div className="col">
+          {mostrarMarca && <Marca />}
 
-      {pantalla === 'INICIO' && (
-        <div style={estilos.tarjetaGlass}>
-          <p style={{ color: '#FFF', fontWeight: 'bold', marginBottom: '10px' }}>Elegí tu signo:</p>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px', marginBottom: '20px', width: '100%' }}>
-            {SIGNOS.map(s => (
-              <button key={s.id} style={estilos.badgeSigno(signoElegido === s.id)} onClick={() => setSignoElegido(s.id)} title={s.nombre}>
-                {s.emoji}
-              </button>
-            ))}
-          </div>
-
-          <input style={estilos.input} placeholder="Tu nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={12} />
-          <button style={{ ...estilos.botonPrincipal, opacity: cargando ? 0.7 : 1 }} onClick={crearSala} disabled={cargando}>
-            {cargando ? 'CONECTANDO...' : 'CREAR SALA'}
-          </button>
-
-          <div style={{ margin: '15px 0', width: '100%', borderTop: '1px solid rgba(255,255,255,0.1)' }}></div>
-
-          <input style={estilos.input} placeholder="CÓDIGO DE SALA" value={codigoSala} onChange={(e) => setCodigoSala(e.target.value)} maxLength={8} />
-          <button style={{ ...estilos.botonSecundario, opacity: cargando ? 0.7 : 1 }} onClick={unirseSala} disabled={cargando}>
-            {cargando ? 'CONECTANDO...' : 'UNIRSE'}
-          </button>
-        </div>
-      )}
-
-      {pantalla === 'LOBBY' && (
-        <div style={estilos.tarjetaGlass}>
-          <h2 style={{ color: '#FFD700', marginBottom: '15px', letterSpacing: '2px' }}>SALA: {miSala}</h2>
-
-          <div style={{ background: '#FFF', padding: '10px', borderRadius: '12px', marginBottom: '20px' }}>
-            <QRCodeCanvas value={`https://real-ones-frontend.vercel.app/?sala=${miSala}`} size={130} level={"H"} />
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: '100%', marginBottom: '20px' }}>
-            {jugadores.map((j, i) => (
-              <div key={i} style={{ background: 'rgba(0,0,0,0.4)', borderLeft: j.id === miId ? '4px solid #FFD700' : '4px solid transparent', padding: '12px 20px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', opacity: j.conectado === false ? 0.5 : 1 }}>
-                <span>{emojiDeSigno(j.avatarSigno)} {j.nombre} {j.conectado === false ? '🔌' : ''}</span>
-                {j.esAnfitrion && <span style={{ color: '#FFD700', fontSize: '0.8rem' }}>ANFITRIÓN</span>}
+          {/* ---------------- INICIO ---------------- */}
+          {pantalla === 'INICIO' && (
+            <div className="pantalla">
+              <div className={`estado ${conectado ? 'ok' : ''}`}>
+                <span className="punto" />
+                {conectado ? 'Servidor en línea' : 'Despertando el servidor'}
+                {!conectado && <span className="puntitos" />}
               </div>
-            ))}
-          </div>
+              {!conectado && tardando && (
+                <p className="aviso-carga">El servidor gratuito se duerme cuando nadie juega. La primera vez puede tardar hasta 40 segundos. Ya estamos en eso.</p>
+              )}
 
-          {soyAnfitrion ? (
-            <div style={{ width: '100%' }}>
-              <p style={{ color: '#A09FB1', fontSize: '0.85rem', marginBottom: '10px' }}>Composición del grupo:</p>
-              <div style={{ display: 'flex', gap: '8px', marginBottom: '15px' }}>
-                {[{ id: 'mixto', label: 'Mixto' }, { id: 'hombres', label: 'Hombres' }, { id: 'mujeres', label: 'Mujeres' }].map(c => (
-                  <button key={c.id} style={{ flex: 1, padding: '10px', borderRadius: '10px', border: '1px solid #FFD700', background: composicion === c.id ? '#FFD700' : 'transparent', color: composicion === c.id ? '#000' : '#FFF', fontWeight: 'bold', cursor: 'pointer' }} onClick={() => setComposicion(c.id)}>
-                    {c.label}
-                  </button>
-                ))}
-              </div>
-              <button style={estilos.botonPrincipal} onClick={() => prepararJuego(composicion)}>EMPEZAR</button>
-              {jugadores.length < 3 && <p style={{ color: '#FF007A', fontSize: '0.8rem' }}>Necesitás al menos 3 jugadores</p>}
-            </div>
-          ) : (
-            <p style={{ color: '#FFD700', fontWeight: 'bold' }}>Esperando que el anfitrión arranque...</p>
-          )}
-        </div>
-      )}
-
-      {pantalla === 'REGLAS' && (
-        <div style={{ ...estilos.tarjetaGlass, maxWidth: '480px' }}>
-          <h2 style={{ color: '#FFD700', marginBottom: '15px', fontWeight: '900', textAlign: 'center' }}>🤫 CÓMO SE JUEGA</h2>
-          <div style={{ background: 'rgba(0,0,0,0.4)', padding: '20px', borderRadius: '12px', color: '#E0E0E0', fontSize: '1rem', lineHeight: '1.6', marginBottom: '20px', textAlign: 'left' }}>
-            <p style={{ marginTop: 0 }}><strong>12 rondas.</strong> Vas a votar sobre gente de esta sala de tres formas distintas.</p>
-            <p><strong>Nunca se revela quién votó qué.</strong> Solo se muestra el resultado — jamás quién lo eligió.</p>
-            <p>Al final, cada uno recibe un perfil armado con cómo lo vieron los demás, y hay un ranking general de la partida.</p>
-          </div>
-          {soyAnfitrion ? (
-            <button style={estilos.botonPrincipal} onClick={iniciarJuego}>EMPEZAR A JUGAR</button>
-          ) : (
-            <p style={{ color: '#FFD700', fontWeight: 'bold' }}>Esperando al anfitrión...</p>
-          )}
-        </div>
-      )}
-
-      {pantalla === 'RONDA' && rondaActual && (
-        <div style={{ width: '100%', maxWidth: '480px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-          <div style={{ marginBottom: '15px' }}>
-            <span style={estilos.ronda}>Ronda {rondaActual.numero} de {rondaActual.total}</span>
-          </div>
-
-          {rondaActual.tipo === 'FC' && (
-            <>
-              <h2 style={{ fontSize: '1.4rem', lineHeight: '1.4', marginBottom: '25px', textAlign: 'center' }}>{rondaActual.texto}</h2>
-              <div style={{ width: '100%' }}>
-                {rondaActual.opciones.map(o => (
-                  <button key={o.id} style={estilos.botonOpcion(opcionFCElegida === o.id, opcionFCElegida !== null)} onClick={() => votarFC(o.id)} disabled={opcionFCElegida !== null}>
-                    {emojiDeSigno(o.avatar)} {o.nombre}
-                  </button>
-                ))}
-              </div>
-              {opcionFCElegida && <p style={{ color: '#A09FB1', marginTop: '10px' }}>Esperando al resto...</p>}
-            </>
-          )}
-
-          {rondaActual.tipo === 'RANKING' && (
-            <>
-              <h2 style={{ fontSize: '1.3rem', marginBottom: '5px', textAlign: 'center', color: '#FFD700' }}>{rondaActual.titulo}</h2>
-              <p style={{ fontSize: '0.95rem', color: '#E0E0E0', textAlign: 'center', marginBottom: '10px' }}>{rondaActual.instruccion}</p>
-              <p style={{ fontSize: '0.8rem', color: '#A09FB1', marginBottom: '20px', textAlign: 'center' }}>
-                Tocá en orden: primero {rondaActual.etiqueta_1?.toLowerCase()}, último {rondaActual.etiqueta_ultima?.toLowerCase()}
-              </p>
-              <div style={{ width: '100%' }}>
-                {otrosParaRanking.map(j => {
-                  const posicion = ordenRanking.indexOf(j.id);
-                  return (
-                    <button key={j.id} style={estilos.botonOpcion(posicion !== -1, ordenRanking.length === otrosParaRanking.length)} onClick={() => tocarJugadorRanking(j.id)} disabled={posicion !== -1 || ordenRanking.length === otrosParaRanking.length}>
-                      {posicion !== -1 ? `${posicion + 1}° · ` : ''}{emojiDeSigno(j.avatar)} {j.nombre}
+              <div className="panel">
+                <p className="etiqueta">Elegí tu signo</p>
+                <div className="signos">
+                  {SIGNOS.map(s => (
+                    <button
+                      key={s.id}
+                      className={`signo-btn${signoElegido === s.id ? ' activo' : ''}`}
+                      style={{ '--sc': `${COLOR_SIGNO[s.id][0]}88` }}
+                      onClick={() => setSignoElegido(s.id)}
+                      aria-pressed={signoElegido === s.id}
+                    >
+                      <Avatar signo={s.id} size={38} />
+                      <span className="n">{s.nombre}</span>
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
+
+                <input className="campo" placeholder="Tu nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={12} />
+                <button className="btn btn-primario" onClick={crearSala} disabled={cargando}>
+                  {conectando ? 'Conectando' : cargando ? 'Creando…' : 'Crear sala'}
+                  {conectando && <span className="puntitos" />}
+                </button>
+
+                <div className="separador" />
+
+                <input className="campo codigo-in" placeholder="Código de sala" value={codigoSala} onChange={(e) => setCodigoSala(e.target.value)} maxLength={8} />
+                <button className="btn btn-secundario" onClick={unirseSala} disabled={cargando} style={{ marginBottom: 0 }}>
+                  {conectando ? 'Conectando' : 'Unirse'}
+                  {conectando && <span className="puntitos" />}
+                </button>
               </div>
-              {ordenRanking.length > 0 && ordenRanking.length < otrosParaRanking.length && (
-                <button style={{ ...estilos.botonSecundario, marginTop: '10px' }} onClick={deshacerUltimoRanking}>Deshacer último</button>
-              )}
-              {ordenRanking.length === otrosParaRanking.length && otrosParaRanking.length > 0 && (
-                <button style={{ ...estilos.botonPrincipal, marginTop: '10px' }} onClick={confirmarRanking}>CONFIRMAR ORDEN</button>
-              )}
-            </>
+            </div>
           )}
 
-          {rondaActual.tipo === 'QUE_HARIA' && (
-            <>
-              <h2 style={{ fontSize: '1.4rem', lineHeight: '1.4', marginBottom: '25px', textAlign: 'center' }}>{rondaActual.texto}</h2>
-              <div style={{ width: '100%' }}>
-                {rondaActual.opciones.map(o => (
-                  <button key={o.letra} style={estilos.botonOpcion(letraQueHariaElegida === o.letra, letraQueHariaElegida !== null)} onClick={() => votarQueHaria(o.letra)} disabled={letraQueHariaElegida !== null}>
-                    <strong>{o.letra})</strong> {o.texto}
-                  </button>
+          {/* ---------------- LOBBY ---------------- */}
+          {pantalla === 'LOBBY' && (
+            <div className="pantalla">
+              <div className="panel">
+                <p className="etiqueta">Código de la sala</p>
+                <div className="sala-codigo">
+                  {miSala.split('').map((c, i) => <span key={i} style={{ animationDelay: `${i * 70}ms` }}>{c}</span>)}
+                </div>
+                <div className="qr">
+                  <QRCodeCanvas value={`${window.location.origin}/?sala=${miSala}`} size={132} level="H" />
+                </div>
+                <p className="pista">Escaneá el QR o pasales el código</p>
+
+                <div className="jugadores">
+                  {jugadores.map((j, i) => (
+                    <div key={j.id || i} className={`jugador${j.id === miId ? ' yo' : ''}${j.conectado === false ? ' fuera' : ''}`}>
+                      <Avatar signo={j.avatarSigno} size={38} />
+                      <span className="nom">{j.nombre}</span>
+                      {j.conectado === false && <Icono nombre="desconectado" size={18} />}
+                      {j.esAnfitrion && <span className="tag"><Icono nombre="corona" size={12} />Anfitrión</span>}
+                    </div>
+                  ))}
+                </div>
+
+                {soyAnfitrion ? (
+                  <div style={{ width: '100%' }}>
+                    <p className="etiqueta">Composición del grupo</p>
+                    <div className="segmentos">
+                      {[{ id: 'mixto', label: 'Mixto' }, { id: 'hombres', label: 'Hombres' }, { id: 'mujeres', label: 'Mujeres' }].map(c => (
+                        <button key={c.id} className={composicion === c.id ? 'on' : ''} onClick={() => setComposicion(c.id)}>{c.label}</button>
+                      ))}
+                    </div>
+                    <button className="btn btn-primario" onClick={() => prepararJuego(composicion)} style={{ marginBottom: 10 }}>Empezar</button>
+                    {jugadores.length < 3 && (
+                      <p className="minimo">
+                        {[0, 1, 2].map(n => <i key={n} className={n < jugadores.length ? 'on' : ''} />)}
+                        Necesitás al menos 3 jugadores
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="esperando">Esperando que el anfitrión arranque<span className="puntitos" /></p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ---------------- REGLAS ---------------- */}
+          {pantalla === 'REGLAS' && (
+            <div className="pantalla">
+              <div className="panel">
+                <h2 className="titulo-seccion">Cómo se juega</h2>
+                <div className="reglas">
+                  <div className="regla">
+                    <span className="ic"><Icono nombre="rondas" size={22} /></span>
+                    <div><b>12 rondas</b><p>Votás sobre la gente de esta sala, de tres formas distintas.</p></div>
+                  </div>
+                  <div className="regla">
+                    <span className="ic"><Icono nombre="candado" size={22} /></span>
+                    <div><b>Todo anónimo</b><p>Nunca se revela quién votó qué. Solo se ve el resultado, jamás quién lo eligió.</p></div>
+                  </div>
+                  <div className="regla">
+                    <span className="ic"><Icono nombre="carta" size={22} /></span>
+                    <div><b>Tu carta final</b><p>Al terminar, a cada uno le toca una carta según cómo lo vieron los demás. Hay ranking general.</p></div>
+                  </div>
+                </div>
+                {soyAnfitrion ? (
+                  <button className="btn btn-primario" onClick={iniciarJuego} style={{ marginBottom: 0 }}>Empezar a jugar</button>
+                ) : (
+                  <p className="esperando">Esperando al anfitrión<span className="puntitos" /></p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ---------------- RONDA ---------------- */}
+          {pantalla === 'RONDA' && rondaActual && (
+            <div className="pantalla" key={`ronda-${rondaActual.numero}`}>
+              <div className="progreso" aria-hidden="true">
+                {Array.from({ length: rondaActual.total }, (_, i) => (
+                  <i key={i} className={i + 1 < rondaActual.numero ? 'hecha' : i + 1 === rondaActual.numero ? 'actual' : ''} />
                 ))}
               </div>
-              {letraQueHariaElegida && <p style={{ color: '#A09FB1', marginTop: '10px' }}>Esperando al resto...</p>}
-            </>
-          )}
-        </div>
-      )}
+              <div className="ronda-cabecera">
+                <span className="chip-tipo"><Icono nombre={TIPOS[rondaActual.tipo]?.icono || 'chispa'} size={15} />{TIPOS[rondaActual.tipo]?.label}</span>
+                <span className="chip-num">Ronda {rondaActual.numero} de {rondaActual.total}</span>
+              </div>
 
-      {pantalla === 'INTERMEDIO' && resultadoRonda && (
-        <div style={{ width: '100%', maxWidth: '480px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-          {resultadoRonda.tipo === 'FC' && (
-            <div style={estilos.tarjetaReveal}>
-              <p style={{ color: '#A09FB1', fontWeight: '700', letterSpacing: '2px', textTransform: 'uppercase', fontSize: '0.85rem', marginBottom: '18px' }}>El grupo eligió a...</p>
-              <div style={{ fontSize: '5rem', marginBottom: '12px' }}>{resultadoRonda.ganador ? emojiDeSigno(resultadoRonda.ganador.avatar) : '🤷'}</div>
-              <h1 style={{ fontSize: '3.2rem', fontWeight: '900', color: '#FFD700', lineHeight: '1.1', wordBreak: 'break-word' }}>{resultadoRonda.ganador ? resultadoRonda.ganador.nombre : '—'}</h1>
-              <p style={{ color: '#FF007A', fontWeight: '700', marginTop: '14px', fontSize: '1.15rem' }}>{resultadoRonda.votos} {resultadoRonda.votos === 1 ? 'voto' : 'votos'}</p>
+              {rondaActual.tipo === 'FC' && (
+                <>
+                  <h2 className="pregunta">{rondaActual.texto}</h2>
+                  <div className="opciones">
+                    {rondaActual.opciones.map(o => (
+                      <button key={o.id} className={`opcion${opcionFCElegida === o.id ? ' elegida' : ''}`} onClick={() => votarFC(o.id)} disabled={opcionFCElegida !== null}>
+                        <Avatar signo={o.avatar} size={38} />
+                        <span className="nom">{o.nombre}</span>
+                        {opcionFCElegida === o.id && <Icono nombre="check" size={20} />}
+                      </button>
+                    ))}
+                  </div>
+                  {opcionFCElegida && <Esperando>Esperando al resto</Esperando>}
+                </>
+              )}
+
+              {rondaActual.tipo === 'RANKING' && (
+                <>
+                  <h2 className="pregunta chica">{rondaActual.titulo}</h2>
+                  <p className="instruccion">{rondaActual.instruccion}</p>
+                  <p className="ayuda">Tocá en orden: primero {rondaActual.etiqueta_1?.toLowerCase()}, último {rondaActual.etiqueta_ultima?.toLowerCase()}</p>
+                  <div className="opciones">
+                    {otrosParaRanking.map(j => {
+                      const posicion = ordenRanking.indexOf(j.id);
+                      const completo = ordenRanking.length === otrosParaRanking.length;
+                      return (
+                        <button key={j.id} className={`opcion${posicion !== -1 ? ' elegida' : ''}`} onClick={() => tocarJugadorRanking(j.id)} disabled={posicion !== -1 || completo}>
+                          <Avatar signo={j.avatar} size={38} />
+                          <span className="nom">{j.nombre}</span>
+                          {posicion !== -1 && <span className="orden">{posicion + 1}°</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {ordenRanking.length > 0 && ordenRanking.length < otrosParaRanking.length && (
+                    <button className="btn btn-fantasma btn-chico" style={{ marginTop: 14 }} onClick={deshacerUltimoRanking}>
+                      <Icono nombre="deshacer" size={16} />Deshacer último
+                    </button>
+                  )}
+                  {ordenRanking.length === otrosParaRanking.length && otrosParaRanking.length > 0 && (
+                    <button className="btn btn-primario" style={{ marginTop: 14 }} onClick={confirmarRanking}>Confirmar orden</button>
+                  )}
+                </>
+              )}
+
+              {rondaActual.tipo === 'QUE_HARIA' && (
+                <>
+                  <h2 className="pregunta">{rondaActual.texto}</h2>
+                  <div className="opciones">
+                    {rondaActual.opciones.map(o => (
+                      <button key={o.letra} className={`opcion${letraQueHariaElegida === o.letra ? ' elegida' : ''}`} onClick={() => votarQueHaria(o.letra)} disabled={letraQueHariaElegida !== null}>
+                        <span className="letra">{o.letra}</span>
+                        <span className="txt">{o.texto}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {letraQueHariaElegida && <Esperando>Esperando al resto</Esperando>}
+                </>
+              )}
             </div>
           )}
 
-          {resultadoRonda.tipo === 'RANKING' && (
-            <div style={{ ...estilos.tarjetaGlass }}>
-              <h3 style={{ color: '#FFD700', marginBottom: '15px' }}>Resultado de la ronda</h3>
-              {resultadoRonda.resultado.map((r, i) => (
-                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', width: '100%', padding: '8px 0', borderBottom: i < resultadoRonda.resultado.length - 1 ? '1px solid rgba(255,255,255,0.05)' : 'none' }}>
-                  <span>{i + 1}° {emojiDeSigno(r.avatar)} {r.nombre}</span>
-                  <span style={{ color: '#FFD700' }}>{r.puntos} pts</span>
+          {/* ---------------- INTERMEDIO ---------------- */}
+          {pantalla === 'INTERMEDIO' && resultadoRonda && (
+            <div className="pantalla" key={`res-${resultadoRonda.tipo}-${rondaActual?.numero}`}>
+              {resultadoRonda.tipo === 'FC' && (
+                <div className="reveal">
+                  <div className="halo" />
+                  <p className="pre">El grupo eligió a...</p>
+                  <div className="grande">
+                    {resultadoRonda.ganador
+                      ? <Avatar signo={resultadoRonda.ganador.avatar} size={104} />
+                      : <Avatar signo="" size={104} />}
+                  </div>
+                  <h1 className="nombre">{resultadoRonda.ganador ? resultadoRonda.ganador.nombre : '—'}</h1>
+                  <span className="votos"><Icono nombre="ojo" size={18} />{resultadoRonda.votos} {resultadoRonda.votos === 1 ? 'voto' : 'votos'}</span>
                 </div>
-              ))}
+              )}
+
+              {resultadoRonda.tipo === 'RANKING' && (
+                <div className="panel tabla">
+                  <h3 className="titulo-seccion">Resultado de la ronda</h3>
+                  {(() => {
+                    const maxR = Math.max(1, ...resultadoRonda.resultado.map(r => r.puntos));
+                    return resultadoRonda.resultado.map((r, i) => (
+                      <div key={i} className={`fila${i === 0 ? ' top1' : ''}`} style={{ animationDelay: `${i * 90}ms` }}>
+                        <span className="barra" style={{ '--w': `${Math.round((r.puntos / maxR) * 100)}%` }} />
+                        <span className="pos">{i + 1}°</span>
+                        <Avatar signo={r.avatar} size={32} />
+                        <span className="nom">{r.nombre}</span>
+                        <span className="pts">{r.puntos} pts</span>
+                      </div>
+                    ));
+                  })()}
+                </div>
+              )}
+
+              {resultadoRonda.tipo === 'QUE_HARIA' && (
+                resultadoRonda.todosInocentes ? (
+                  <div className="reveal">
+                    <p className="frase">{resultadoRonda.frase}</p>
+                  </div>
+                ) : (
+                  <div className="reveal rosa">
+                    <p className="pre">El veredicto fue...</p>
+                    <h1 className="nombre">{resultadoRonda.objetivos.map(o => o.nombre).join(' · ')}</h1>
+                    <p className="cita">“{resultadoRonda.textoOpcion}”</p>
+                  </div>
+                )
+              )}
+
+              {soyAnfitrion ? (
+                <button className="btn btn-primario siguiente" onClick={siguienteRonda} disabled={avanzando}>
+                  Siguiente<Icono nombre="flecha" size={18} />
+                </button>
+              ) : (
+                <p className="siguiente"><Esperando>Esperando que el anfitrión avance</Esperando></p>
+              )}
             </div>
           )}
 
-          {resultadoRonda.tipo === 'QUE_HARIA' && (
-            resultadoRonda.todosInocentes ? (
-              <div style={estilos.tarjetaReveal}>
-                <p style={{ fontSize: '1.3rem', fontWeight: '700' }}>{resultadoRonda.frase}</p>
+          {/* ---------------- RESULTADOS ---------------- */}
+          {pantalla === 'RESULTADOS' && miResultadoFinal && datosMiCarta && (
+            <div className="pantalla resultados">
+              <h2 className="gancho">{cartaVolteada ? '¡Esta es tu carta!' : 'Tu carta está lista'}</h2>
+              <p className="gancho-sub">{cartaVolteada ? `${datosMiCarta.rol.rareza.charAt(0)}${datosMiCarta.rol.rareza.slice(1).toLowerCase()} · ${datosMiCarta.titulo}` : 'Armada con lo que votaron los demás'}</p>
+
+              <div className="carta-escena" style={{ '--esc': datosMiCarta.rol.glow }}>
+                <Carta d={datosMiCarta} volteada={cartaVolteada} onTocar={darVueltaCarta} flotar />
               </div>
-            ) : (
-              <div style={estilos.tarjetaReveal}>
-                <p style={{ color: '#A09FB1', fontWeight: '700', letterSpacing: '2px', textTransform: 'uppercase', fontSize: '0.85rem', marginBottom: '18px' }}>El veredicto fue...</p>
-                <h1 style={{ fontSize: '2.6rem', fontWeight: '900', color: '#FF007A', marginBottom: '14px', lineHeight: '1.15', wordBreak: 'break-word' }}>
-                  {resultadoRonda.objetivos.map(o => o.nombre).join(' · ')}
-                </h1>
-                <p style={{ color: '#FFD700', fontStyle: 'italic', fontSize: '1.1rem' }}>"{resultadoRonda.textoOpcion}"</p>
-              </div>
-            )
-          )}
 
-          {soyAnfitrion ? (
-            <button style={{ ...estilos.botonPrincipal, marginTop: '20px', opacity: avanzando ? 0.6 : 1 }} onClick={siguienteRonda} disabled={avanzando}>
-              SIGUIENTE
-            </button>
-          ) : (
-            <p style={{ color: '#A09FB1', marginTop: '20px' }}>Esperando que el anfitrión avance...</p>
-          )}
-        </div>
-      )}
+              {!cartaVolteada && <p className="toca">Tocá para darla vuelta</p>}
 
-      {pantalla === 'RESULTADOS' && miResultadoFinal && (
-        <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', paddingBottom: '40px' }}>
-          <div id="tarjeta-real-ones" style={{ background: 'linear-gradient(135deg, #2A0845 0%, #0F041C 100%)', border: '2px solid rgba(255,215,0,0.5)', borderRadius: '24px', padding: '35px 25px', width: '100%', maxWidth: '380px', textAlign: 'center', marginBottom: '20px' }}>
-            <div style={{ fontSize: '3rem', marginBottom: '10px' }}>{miResultadoFinal.signo?.emoji}</div>
-            <p style={{ color: '#A09FB1', fontStyle: 'italic', marginBottom: '20px' }}>{miResultadoFinal.signo?.apertura}</p>
+              {cartaVolteada && (
+                <>
+                  {miResultadoFinal.signo?.apertura && (
+                    <div className="horoscopo"><b>El horóscopo opina</b>{miResultadoFinal.signo.apertura}</div>
+                  )}
 
-            <h1 style={{ fontSize: '1.8rem', fontWeight: '900', color: '#FFD700', marginBottom: '10px' }}>{miResultadoFinal.rol.titulo}</h1>
-            <p style={{ color: '#E0E0E0', marginBottom: '20px' }}>{miResultadoFinal.rol.descripcion}</p>
+                  <div className="rasgos">
+                    <div className="rasgo r1"><b>{miResultadoFinal.alineacion.titulo}</b><p>{miResultadoFinal.alineacion.descripcion}</p></div>
+                    <div className="rasgo r2"><b>{miResultadoFinal.mecanica.titulo}</b><p>{miResultadoFinal.mecanica.descripcion}</p></div>
+                  </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', background: 'rgba(0,0,0,0.3)', borderRadius: '12px', padding: '15px' }}>
-              <p style={{ fontSize: '0.9rem' }}><strong style={{ color: '#FF007A' }}>{miResultadoFinal.alineacion.titulo}</strong></p>
-              <p style={{ fontSize: '0.9rem' }}><strong style={{ color: '#00B8FF' }}>{miResultadoFinal.mecanica.titulo}</strong></p>
-              <p style={{ fontSize: '0.85rem', color: '#A09FB1' }}>{miResultadoFinal.puntosDescaroTotal} pts de Descaro</p>
+                  <div className="acciones">
+                    <button className="btn btn-primario" onClick={compartirCarta} disabled={compartiendo}>
+                      <Icono nombre="compartir" size={18} />{compartiendo ? 'Armando imagen…' : 'Compartir mi carta'}
+                    </button>
+                  </div>
+
+                  <h3 className="mazo-titulo">El mazo del grupo</h3>
+                  <p className="gancho-sub" style={{ marginBottom: 0 }}>Las cartas de todos los de la mesa</p>
+                  <div className="mazo">
+                    {rankingGeneral.map(r => (
+                      <div key={r.id} className="item">
+                        <Carta mini volteada d={datosCarta(r, miSala)} />
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="panel tabla" style={{ marginTop: 18 }}>
+                    <h3 className="titulo-seccion" style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                      <Icono nombre="trofeo" size={20} />Ranking de descaro
+                    </h3>
+                    {rankingGeneral.map((r, i) => (
+                      <div key={r.id} className={`fila${i === 0 ? ' top1' : ''}`} style={{ animationDelay: `${i * 80}ms` }}>
+                        <span className="barra" style={{ '--w': `${Math.round((r.puntosDescaroTotal / maxPuntos) * 100)}%` }} />
+                        <span className="pos">{i === 0 ? <Icono nombre="corona" size={18} /> : `${i + 1}°`}</span>
+                        <Avatar signo={r.avatarSigno} size={32} />
+                        <span className="nom">{r.nombre}</span>
+                        <span className="pts">{r.puntosDescaroTotal} pts</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <button className="btn btn-fantasma" style={{ marginTop: 18 }} onClick={() => { localStorage.removeItem('realOnes_sesion'); window.location.href = window.location.pathname; }}>
+                    <Icono nombre="reiniciar" size={18} />Volver a empezar
+                  </button>
+                </>
+              )}
             </div>
-
-            <p style={{ marginTop: '20px', fontSize: '0.75rem', color: '#7A00FF', fontWeight: '900', letterSpacing: '2px' }}>REAL ONES</p>
-          </div>
-
-          <button style={{ ...estilos.botonPrincipal, maxWidth: '380px' }} onClick={descargarTarjeta}>📸 GUARDAR MI TARJETA</button>
-
-          <div style={{ width: '100%', height: '1px', background: 'rgba(255,255,255,0.1)', margin: '25px 0', maxWidth: '380px' }}></div>
-
-          <h3 style={{ color: '#FFD700', marginBottom: '15px', letterSpacing: '1px' }}>🏆 RANKING GENERAL DE DESCARO</h3>
-          <div style={{ width: '100%', maxWidth: '380px', marginBottom: '30px' }}>
-            {rankingGeneral.map((r, i) => (
-              <div key={r.id} style={{ background: i === 0 ? 'linear-gradient(45deg, #FF007A, #7A00FF)' : 'rgba(255,255,255,0.05)', padding: '12px 18px', borderRadius: '12px', marginBottom: '8px', display: 'flex', justifyContent: 'space-between' }}>
-                <span>{i === 0 ? '👑' : `${i + 1}.`} {emojiDeSigno(r.avatarSigno)} {r.nombre}</span>
-                <span>{r.puntosDescaroTotal} pts</span>
-              </div>
-            ))}
-          </div>
-
-          <button style={{ ...estilos.botonSecundario, maxWidth: '380px' }} onClick={() => { localStorage.removeItem('realOnes_sesion'); window.location.reload(); }}>
-            VOLVER A EMPEZAR
-          </button>
+          )}
         </div>
-      )}
-    </div>
+
+        {/* Imagen para compartir: fuera de pantalla, sólo la usa html2canvas */}
+        {pantalla === 'RESULTADOS' && datosMiCarta && (
+          <div className="export-story" ref={exportRef} aria-hidden="true">
+            <div style={{ textAlign: 'center' }}>
+              <div className="ex-hook">¿Qué carta te toca a vos?</div>
+              <div className="ex-sub">Real Ones · el juego de votación anónima</div>
+            </div>
+            <div className="ex-carta"><CartaPlana d={datosMiCarta} /></div>
+            <div className="ex-pie"><b>REAL ONES</b><span>{window.location.host}</span></div>
+          </div>
+        )}
+
+        {aviso && <div className="toast" role="status">{aviso}</div>}
+      </div>
+    </>
   );
 }
 
